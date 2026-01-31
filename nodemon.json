@@ -1,0 +1,10 @@
+{
+  "watch": ["src/*","src"], 
+  "ext": "js,json",
+  "ignore": [ "node_modules/*"],
+  "exec": "node src/server.js",
+  "delay": 500,
+  "env": {
+    "NODE_ENV": "development"
+  }
+}
