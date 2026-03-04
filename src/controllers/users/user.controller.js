@@ -1,4 +1,4 @@
-import Response from '../utils/response.js'
+import Response from '../../utils/response.js'
 
 class UserController {
   constructor(userService) {
@@ -48,7 +48,9 @@ class UserController {
   // GET /api/users/:id
   async getById(request, reply) {
     try {
-      const user = await this.userService.getUserById(request.params.id)
+      const userId = parseInt(request.params.id)
+      
+      const user = await this.userService.getUserById(userId)
       return Response.success(reply, user, 'User fetched successfully', 'USER_FETCHED')
     } catch (error) {
       return this.handleError(reply, error)
@@ -65,17 +67,29 @@ class UserController {
     }
   }
   
-  // PUT /api/users/:id
+  // POST /api/users/:id/update
   async update(request, reply) {
     try {
-      const user = await this.userService.updateUser(request.params.id, request.body)
+      const userId = parseInt(request.params.id)
+      const currentUser = request.user
+      
+      // User chỉ có thể update info của mình (ngoài admin)
+      // if (currentUser.role !== 'ADMIN' && currentUser.id !== userId) {
+      //   return Response.forbidden(
+      //     reply,
+      //     'You can only update your own profile',
+      //     'FORBIDDEN'
+      //   )
+      // }
+      
+      const user = await this.userService.updateUser(userId, request.body)
       return Response.success(reply, user, 'User updated successfully', 'USER_UPDATED')
     } catch (error) {
       return this.handleError(reply, error)
     }
   }
   
-  // DELETE /api/users/:id
+  // POST /api/users/:id/delete (soft delete)
   async delete(request, reply) {
     try {
       await this.userService.deleteUser(request.params.id)
@@ -85,7 +99,7 @@ class UserController {
     }
   }
 
-  // DELETE /api/users/:id/hard
+  // POST /api/users/:id/delete-hard
   async deleteHard(request, reply) {
     try {
       await this.userService.deleteUserHard(request.params.id)
@@ -98,7 +112,18 @@ class UserController {
   // POST /api/users/:id/change-password
   async changePassword(request, reply) {
     try {
+      const userId = parseInt(request.params.id)
+      const currentUser = request.user
       const { oldPassword, newPassword } = request.body
+      
+      // User chỉ có thể đổi password của mình (ngoài admin)
+      if (currentUser.role !== 'ADMIN' && currentUser.id !== userId) {
+        return Response.forbidden(
+          reply,
+          'You can only change your own password',
+          'FORBIDDEN'
+        )
+      }
       
       if (!oldPassword || !newPassword) {
         return Response.badRequest(
@@ -106,9 +131,9 @@ class UserController {
           'Old password and new password are required',
           'MISSING_FIELDS'
         )
-      }
+      } 
       
-      await this.userService.changePassword(request.params.id, oldPassword, newPassword)
+      await this.userService.changePassword(userId, oldPassword, newPassword)
       
       return Response.success(reply, null, 'Password changed successfully', 'PASSWORD_CHANGED')
     } catch (error) {
@@ -130,6 +155,72 @@ class UserController {
     }
   }
   
+  // POST /api/users/:id/upload-avatar
+  async uploadAvatar(request, reply) {
+    try {
+      const userId = parseInt(request.params.id)
+      const currentUser = request.user
+      
+      // User chỉ có thể upload avatar của mình (ngoài admin)
+      if (currentUser.role !== 'ADMIN' && currentUser.id !== userId) {
+        return Response.forbidden(
+          reply,
+          'You can only upload your own avatar',
+          'FORBIDDEN'
+        )
+      }
+
+      // Lấy file từ request
+      const data = await request.file()
+      if (!data) {
+        return Response.badRequest(
+          reply,
+          'No file provided',
+          'NO_FILE'
+        )
+      }
+
+      // Import upload service
+      const uploadService = (await import('../services/upload.service.js')).default
+
+      // Upload file
+      const result = await uploadService.uploadFile(data, 'avatars')
+      if (!result.success) {
+        return Response.badRequest(
+          reply,
+          result.error,
+          'UPLOAD_FAILED'
+        )
+      }
+
+      // Lưu avatar path vào database
+      const success = await this.userService.updateUserAvatar(userId, result.path)
+      if (!success) {
+        // Xóa file nếu không lưu được vào DB
+        uploadService.deleteFile(result.path)
+        return Response.error(
+          reply,
+          'Failed to save avatar to database',
+          500,
+          'SAVE_FAILED'
+        )
+      }
+
+      return Response.success(
+        reply,
+        {
+          userId,
+          avatar: result.path,
+          url: uploadService.getFileUrl(result.path)
+        },
+        'Avatar uploaded successfully',
+        'UPLOAD_SUCCESS'
+      )
+    } catch (error) {
+      return this.handleError(reply, error)
+    }
+  }
+
   // Error handler
   handleError(reply, error) {
     const statusCode = error.statusCode || 500
